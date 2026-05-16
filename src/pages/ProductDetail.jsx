@@ -1,161 +1,203 @@
-import { useParams } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { fetchProductById, fetchProducts } from "../api/productApi";
-import { useCart } from "../context/CartContext";
+import { useNavigate } from "react-router-dom";
+import { ToastContainer, toast } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
+import { fetchProducts } from "../api/productApi";
 import { useAuth } from "../context/AuthContext";
+import { useCart } from "../context/CartContext";
 
-const getReviews = (id) => JSON.parse(localStorage.getItem("reviews") || "{}")?.[id] || [];
-const saveReview = (id, reviews) => {
-  const all = JSON.parse(localStorage.getItem("reviews") || "{}") || {};
-  all[id] = reviews;
-  localStorage.setItem("reviews", JSON.stringify(all));
-};
+const PAGE_SIZE = 8;
 
-const ProductDetail = () => {
-  const { id } = useParams();
-  const [product, setProduct] = useState(null);
+const Home = () => {
+  const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const { dispatch } = useCart();
-  const [added, setAdded] = useState(false);
-  const { state: authState } = useAuth();
-  const { user } = authState;
-  const [reviews, setReviews] = useState([]);
-  const [myReview, setMyReview] = useState({ rating: 5, comment: "" });
-  const [reviewed, setReviewed] = useState(false);
-  const [related, setRelated] = useState([]);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
+  const [page, setPage] = useState(1);
+  const [categories, setCategories] = useState([]);
+  const [minPrice, setMinPrice] = useState(0);
+  const [maxPrice, setMaxPrice] = useState(0);
+  const [rating, setRating] = useState(0);
+  const [sort, setSort] = useState("");
+  const navigate = useNavigate();
+  const { state: authState, dispatch: authDispatch } = useAuth();
+  const { user, wishlist = [] } = authState;
+  const { dispatch: cartDispatch } = useCart();
 
   useEffect(() => {
-    setLoading(true);
-    fetchProductById(id)
-      .then(setProduct)
-      .catch(() => setError("Không tìm thấy sản phẩm!"))
+    fetchProducts()
+      .then((data) => {
+        setProducts(data);
+        setCategories([...(new Set(data.map((p) => p.category)))]);
+        // Tìm min/max giá cho bộ lọc
+        const prices = data.map((p) => p.price);
+        setMinPrice(Math.min(...prices));
+        setMaxPrice(Math.max(...prices));
+      })
+      .catch(() => setError("Lỗi tải sản phẩm!"))
       .finally(() => setLoading(false));
-    setReviews(getReviews(id));
-  }, [id]);
+  }, []);
 
-  useEffect(() => {
-    if (user) {
-      const allOrders = JSON.parse(localStorage.getItem("orders")) || [];
-      const hasBought = allOrders.some(o => o.user?.email === user.email && o.items.some(i => i.id == id));
-      setReviewed(reviews.some(r => r.email === user.email));
-      setMyReview(r => ({ ...r, canReview: hasBought }));
+  // Filter & search nâng cao
+  const filtered = products.filter(
+    (p) =>
+      (!category || p.category === category) &&
+      (!search || p.title.toLowerCase().includes(search.toLowerCase())) &&
+      (p.price >= (minPrice || 0)) &&
+      (maxPrice ? p.price <= maxPrice : true) &&
+      (rating ? Math.round(p.rating?.rate || 0) >= rating : true)
+  );
+  // Sắp xếp
+  const sorted = [...filtered].sort((a, b) => {
+    if (sort === "price-asc") return a.price - b.price;
+    if (sort === "price-desc") return b.price - a.price;
+    if (sort === "rating-desc") return (b.rating?.rate || 0) - (a.rating?.rate || 0);
+    if (sort === "rating-asc") return (a.rating?.rate || 0) - (b.rating?.rate || 0);
+    if (sort === "sold-desc") return (b.rating?.count || 0) - (a.rating?.count || 0);
+    if (sort === "newest") return b.id - a.id;
+    return 0;
+  });
+  // Pagination
+  const totalPages = Math.ceil(sorted.length / PAGE_SIZE);
+  const paged = sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  useEffect(() => { setPage(1); }, [category, search, minPrice, maxPrice, rating, sort]);
+
+  // Wishlist handlers
+  const isWish = (id) => wishlist.includes(id);
+  const toggleWish = (id) => {
+    if (!user) {
+      toast.info("Bạn cần đăng nhập để sử dụng wishlist!");
+      return;
     }
-  }, [user, id, reviews]);
-
-  // Gợi ý sản phẩm liên quan
-  useEffect(() => {
-    if (!product) return;
-    fetchProducts().then((all) => {
-      const rel = all.filter(
-        (p) => p.category === product.category && p.id !== product.id
-      ).slice(0, 4);
-      setRelated(rel);
-    });
-  }, [product]);
-
-  if (loading) return <div className="text-center py-8">Đang tải...</div>;
-  if (error) return <div className="text-center text-red-500 py-8">{error}</div>;
-  if (!product) return null;
-
-  const handleAddToCart = () => {
-    dispatch({ type: "ADD_TO_CART", payload: product });
-    setAdded(true);
-    setTimeout(() => setAdded(false), 1200);
+    let newList = isWish(id) ? wishlist.filter((pid) => pid !== id) : [...wishlist, id];
+    authDispatch({ type: "SET_WISHLIST", payload: { email: user.email, wishlist: newList } });
+    toast.success(isWish(id) ? "Đã bỏ khỏi yêu thích!" : "Đã thêm vào yêu thích!");
   };
 
-  const handleReview = (e) => {
-    e.preventDefault();
-    if (!user) return alert("Bạn cần đăng nhập để đánh giá!");
-    if (!myReview.comment.trim()) return alert("Vui lòng nhập bình luận!");
-    const newReviews = [
-      ...reviews,
-      {
-        name: user.name,
-        email: user.email,
-        rating: myReview.rating,
-        comment: myReview.comment,
-        date: new Date().toLocaleString(),
-      },
-    ];
-    setReviews(newReviews);
-    saveReview(id, newReviews);
-    setReviewed(true);
-    setMyReview({ rating: 5, comment: "" });
+  // Quick Buy
+  const handleQuickBuy = (product) => {
+    localStorage.setItem("quickBuy", JSON.stringify(product));
+    toast.success("Chuyển đến thanh toán sản phẩm này!");
+    setTimeout(() => navigate("/checkout?quickBuy=1"), 800);
+  };
+
+  // Thêm vào giỏ hàng
+  const handleAddToCart = (product) => {
+    if (!user) {
+      toast.info("Bạn cần đăng nhập để thêm vào giỏ hàng!");
+      return;
+    }
+    cartDispatch({ type: "ADD_TO_CART", payload: product });
+    toast.success("Đã thêm vào giỏ hàng!");
   };
 
   return (
-    <div className="max-w-4xl mx-auto py-10 px-4">
-      <div className="flex flex-col md:flex-row gap-10 bg-white rounded-2xl shadow-xl p-8 items-center">
-        <div className="flex-1 flex justify-center items-center">
-          <img src={product.image} alt={product.title} className="w-72 h-72 object-contain rounded-xl border bg-gray-50" />
-        </div>
-        <div className="flex-1 flex flex-col justify-between">
-          <h1 className="text-3xl font-bold mb-2 text-blue-700">{product.title}</h1>
-          <div className="text-2xl font-bold text-purple-600 mb-4">{product.price.toLocaleString()}₫</div>
-          <div className="mb-4 text-gray-700 leading-relaxed">{product.description}</div>
-          <div className="mb-2 text-sm text-gray-500">Danh mục: {product.category}</div>
-          <button
-            className={`mt-6 bg-gradient-to-r from-blue-600 to-purple-600 text-white px-8 py-3 rounded-full font-semibold shadow-lg hover:scale-105 transition-all duration-300 ${added ? "opacity-60" : ""}`}
-            onClick={handleAddToCart}
-            disabled={added}
-          >
-            {added ? "Đã thêm vào giỏ!" : "Thêm vào giỏ hàng"}
-          </button>
-        </div>
-      </div>
-      {/* Đánh giá sản phẩm */}
-      <div className="mt-10 bg-white rounded-2xl shadow p-6">
-        <h3 className="text-xl font-bold mb-4 text-blue-700">Đánh giá & bình luận</h3>
-        {user && myReview.canReview && !reviewed && (
-          <form onSubmit={handleReview} className="mb-6 flex flex-col md:flex-row md:items-end gap-4">
-            <div>
-              <label className="block font-semibold mb-1">Số sao</label>
-              <select value={myReview.rating} onChange={e => setMyReview(r => ({ ...r, rating: Number(e.target.value) }))} className="rounded px-3 py-2 border">
-                {[5,4,3,2,1].map(n => <option key={n} value={n}>{n} sao</option>)}
+    <div className="bg-gradient-to-br from-blue-50 to-purple-100 min-h-screen">
+      <ToastContainer position="top-right" autoClose={1500} hideProgressBar theme="colored" />
+      <div className="max-w-7xl mx-auto py-8 px-4">
+        {/* Banner */}
+        <div className="relative rounded-2xl overflow-hidden mb-10 shadow-xl">
+          <img src="https://images.unsplash.com/photo-1515168833906-d2a3b82b3029?auto=format&fit=crop&w=1200&q=80" alt="banner" className="w-full h-64 object-cover object-center" />
+          <div className="absolute inset-0 bg-gradient-to-r from-blue-900/70 to-purple-700/60 flex flex-col justify-center items-center text-white">
+            <h1 className="text-4xl md:text-5xl font-extrabold mb-2 drop-shadow-lg">MiniShop - Mua sắm hiện đại</h1>
+            <p className="text-lg md:text-2xl mb-4 font-medium drop-shadow">Khám phá hàng ngàn sản phẩm chất lượng, giá tốt mỗi ngày!</p>
+            <div className="flex flex-wrap gap-4 mt-4 items-center justify-center bg-white/80 rounded-xl p-4 shadow">
+              <input className="rounded px-4 py-2 text-gray-800 w-64 max-w-full" placeholder="Tìm kiếm sản phẩm..." value={search} onChange={e => setSearch(e.target.value)} />
+              <select className="rounded px-4 py-2 text-gray-700" value={category} onChange={e => setCategory(e.target.value)}>
+                <option value="">Tất cả danh mục</option>
+                {categories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
               </select>
-            </div>
-            <div className="flex-1">
-              <label className="block font-semibold mb-1">Bình luận</label>
-              <input value={myReview.comment} onChange={e => setMyReview(r => ({ ...r, comment: e.target.value }))} className="w-full rounded px-3 py-2 border" placeholder="Nhận xét của bạn..." />
-            </div>
-            <button type="submit" className="bg-blue-600 text-white px-6 py-2 rounded font-semibold hover:bg-blue-700 transition">Gửi đánh giá</button>
-          </form>
-        )}
-        {!user && <div className="text-gray-500 mb-4">Đăng nhập để đánh giá sản phẩm.</div>}
-        {user && !myReview.canReview && <div className="text-gray-500 mb-4">Chỉ có thể đánh giá khi đã mua sản phẩm này.</div>}
-        {reviewed && <div className="text-green-600 mb-4">Bạn đã đánh giá sản phẩm này.</div>}
-        <div className="divide-y">
-          {reviews.length === 0 && <div className="text-gray-500">Chưa có đánh giá nào.</div>}
-          {reviews.map((r, idx) => (
-            <div key={idx} className="py-4">
-              <div className="flex items-center gap-2 mb-1">
-                <span className="font-semibold text-blue-700">{r.name}</span>
-                <span className="text-yellow-500">{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}</span>
-                <span className="text-xs text-gray-400">{r.date}</span>
+              {/* Lọc giá */}
+              <div className="flex items-center gap-1">
+                <span className="text-gray-600 text-sm">Giá:</span>
+                <input type="number" min="0" className="w-20 px-2 py-1 rounded border" value={minPrice} onChange={e => setMinPrice(Number(e.target.value))} placeholder="Từ" />
+                <span>-</span>
+                <input type="number" min="0" className="w-20 px-2 py-1 rounded border" value={maxPrice} onChange={e => setMaxPrice(Number(e.target.value))} placeholder="Đến" />
+                <span className="text-gray-600 text-sm">₫</span>
               </div>
-              <div className="text-gray-700">{r.comment}</div>
+              {/* Lọc đánh giá */}
+              <div className="flex items-center gap-1">
+                <span className="text-gray-600 text-sm">Đánh giá:</span>
+                <select className="rounded px-2 py-1 text-gray-700" value={rating} onChange={e => setRating(Number(e.target.value))}>
+                  <option value={0}>Tất cả</option>
+                  <option value={5}>5★</option>
+                  <option value={4}>4★ trở lên</option>
+                  <option value={3}>3★ trở lên</option>
+                  <option value={2}>2★ trở lên</option>
+                  <option value={1}>1★ trở lên</option>
+                </select>
+              </div>
+              {/* Sắp xếp */}
+              <div className="flex items-center gap-1">
+                <span className="text-gray-600 text-sm">Sắp xếp:</span>
+                <select className="rounded px-2 py-1 text-gray-700" value={sort} onChange={e => setSort(e.target.value)}>
+                  <option value="">Mặc định</option>
+                  <option value="price-asc">Giá tăng dần</option>
+                  <option value="price-desc">Giá giảm dần</option>
+                  <option value="rating-desc">Đánh giá cao</option>
+                  <option value="rating-asc">Đánh giá thấp</option>
+                  <option value="sold-desc">Bán chạy</option>
+                  <option value="newest">Mới nhất</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+        {/* Sản phẩm */}
+        <h2 className="text-2xl font-bold mb-6 text-gray-800">Sản phẩm nổi bật</h2>
+        {loading && <div className="text-center py-8">Đang tải sản phẩm...</div>}
+        {error && <div className="text-center text-red-500 py-8">{error}</div>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-8">
+          {paged.map((p) => (
+            <div key={p.id} className="relative group bg-white rounded-2xl shadow-lg hover:shadow-2xl transition-all duration-300 p-4 flex flex-col items-center border border-transparent hover:border-blue-400">
+              <button
+                className={`absolute top-4 left-4 z-10 rounded-full p-2 bg-white shadow ${isWish(p.id) ? "text-pink-500" : "text-gray-400"}`}
+                onClick={() => toggleWish(p.id)}
+                title={isWish(p.id) ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"}
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" fill={isWish(p.id) ? "#ec4899" : "none"} viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M21.752 7.592c-1.204-4.012-6.478-4.012-7.682 0a4.013 4.013 0 00-7.682 0C2.248 11.604 6.478 16.5 12 21c5.522-4.5 9.752-9.396 9.752-13.408z" />
+                </svg>
+              </button>
+              <div className="w-full flex justify-center">
+                <img src={p.image} alt={p.title} className="w-36 h-36 object-contain mb-3 group-hover:scale-105 transition-transform duration-300" />
+              </div>
+              <div className="font-semibold text-base mb-1 text-center line-clamp-2 min-h-[48px]">{p.title}</div>
+              <span className="absolute top-4 right-4 bg-gradient-to-r from-blue-500 to-purple-500 text-white px-3 py-1 rounded-full text-sm font-bold shadow">{p.price.toLocaleString()}₫</span>
+              <div className="flex gap-2 mt-4">
+                <button className="bg-blue-600 text-white px-4 py-1 rounded hover:bg-blue-700 transition" onClick={() => handleAddToCart(p)}>
+                  Thêm vào giỏ
+                </button>
+                <button className="bg-gradient-to-r from-pink-600 to-purple-600 text-white px-4 py-1 rounded hover:scale-105 transition font-semibold shadow" onClick={() => handleQuickBuy(p)}>
+                  Mua ngay
+                </button>
+                <button className="bg-gray-200 text-gray-700 px-4 py-1 rounded hover:bg-gray-300 transition" onClick={() => navigate(`/product/${p.id}`)}>
+                  Xem chi tiết
+                </button>
+              </div>
             </div>
           ))}
         </div>
-      </div>
-      {/* Gợi ý sản phẩm liên quan */}
-      {related.length > 0 && (
-        <div className="mt-10">
-          <h3 className="text-xl font-bold mb-4 text-blue-700">Sản phẩm liên quan</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6">
-            {related.map((p) => (
-              <div key={p.id} className="bg-white rounded-xl shadow p-4 flex flex-col items-center">
-                <img src={p.image} alt={p.title} className="w-24 h-24 object-contain mb-2" />
-                <div className="font-semibold text-sm mb-1 text-center line-clamp-2 min-h-[40px]">{p.title}</div>
-                <div className="text-blue-600 font-bold mb-2">{p.price.toLocaleString()}₫</div>
-                <button className="bg-blue-600 text-white px-4 py-1 rounded hover:bg-blue-700 transition" onClick={() => window.location.href = `/product/${p.id}`}>Xem chi tiết</button>
-              </div>
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <div className="flex justify-center gap-2 mt-10">
+            {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
+              <button
+                key={n}
+                onClick={() => setPage(n)}
+                className={`px-4 py-2 rounded-full font-semibold border-2 transition-all duration-200 ${n === page ? "bg-gradient-to-r from-blue-600 to-purple-600 text-white border-blue-600" : "bg-white border-gray-300 text-blue-700 hover:border-blue-400"}`}
+              >
+                {n}
+              </button>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };
-export default ProductDetail; 
+export default Home; 

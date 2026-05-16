@@ -1,9 +1,8 @@
-import { useAuth } from "../context/AuthContext";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { fetchProducts, createProduct, updateProduct, deleteProduct } from "../api/productApi";
-import { fetchOrders, fetchOrderById } from "../api/orderApi";
+import { createProduct, deleteProduct, fetchProducts, updateProduct } from "../api/productApi";
 import { fetchUsers } from "../api/userApi";
+import { useAuth } from "../context/AuthContext";
 
 const orderStatusList = ["Đang xử lý", "Đang giao", "Đã giao", "Đã hủy"];
 
@@ -12,7 +11,10 @@ const AdminDashboard = () => {
   const { user } = state;
   const navigate = useNavigate();
   const [products, setProducts] = useState([]);
-  const [form, setForm] = useState({ title: "", price: "", image: "" });
+
+  // ✅ Cập nhật form để có thêm size và quantity
+  const [form, setForm] = useState({ title: "", price: "", image: "", size: "", quantity: 0 });
+  //const [form, setForm] = useState({ title: "", price: "", image: "" });
   const [editId, setEditId] = useState(null);
   const [tab, setTab] = useState("products");
   const [orderRefresh, setOrderRefresh] = useState(0); // trigger reload
@@ -59,23 +61,30 @@ const AdminDashboard = () => {
 
   // Product handlers
   const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+    if (name === "quantity") {
+      const intVal = parseInt(value);
+      if (isNaN(intVal) || intVal < 0) return; // không nhận số âm hoặc không hợp lệ
+      setForm({ ...form, quantity: intVal });
+    } else {
+      setForm({ ...form, [name]: value });
+    }
   };
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.title || !form.price || !form.image) return;
     setLoading(true);
     if (editId) {
-      await updateProduct(editId, { ...form, price: Number(form.price) });
+      await updateProduct(editId, { ...form, price: Number(form.price), quantity: parseInt(form.quantity) });
     } else {
-      await createProduct({ ...form, price: Number(form.price) });
+      await createProduct({ ...form, price: Number(form.price), quantity: parseInt(form.quantity) });
     }
     fetchProducts().then(setProducts).finally(() => setLoading(false));
     setEditId(null);
-    setForm({ title: "", price: "", image: "" });
+    setForm({ title: "", price: "", image: "", size: "", quantity: 0 });
   };
   const handleEdit = (p) => {
-    setForm({ title: p.title, price: p.price, image: p.image });
+    setForm({ title: p.title, price: p.price, image: p.image || "", size: p.size || "", quantity: p.quantity || 0 });
     setEditId(p.id);
   };
   const handleDelete = async (id) => {
@@ -136,6 +145,14 @@ const AdminDashboard = () => {
               <input name="title" value={form.title} onChange={handleChange} placeholder="Tên sản phẩm" className="border rounded px-3 py-2 flex-1" />
               <input name="price" value={form.price} onChange={handleChange} placeholder="Giá" type="number" className="border rounded px-3 py-2 w-32" />
               <input name="image" value={form.image} onChange={handleChange} placeholder="Link ảnh" className="border rounded px-3 py-2 flex-1" />
+              <select name="size" value={form.size} onChange={handleChange} className="border rounded px-3 py-2 w-32">
+                <option value="">Chọn size</option>
+                <option value="S">S</option>
+                <option value="M">M</option>
+                <option value="L">L</option>
+                <option value="XL">XL</option>
+              </select>  
+              <input name="quantity" value={form.quantity} onChange={handleChange} placeholder="Số lượng" type="number" min="0" step="1" className="border rounded px-3 py-2 w-32" />
               <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 transition">{editId ? "Lưu" : "Thêm"}</button>
               {editId && <button type="button" onClick={() => { setEditId(null); setForm({ title: "", price: "", image: "" }); }} className="ml-2 px-3 py-2 bg-gray-200 rounded">Hủy</button>}
             </form>
@@ -150,6 +167,8 @@ const AdminDashboard = () => {
                     <th className="p-2 border">Ảnh</th>
                     <th className="p-2 border">Tên</th>
                     <th className="p-2 border">Giá</th>
+                    <th className="p-2 border">Kích thước</th>
+                    <th className="p-2 border">Số lượng</th>
                     <th className="p-2 border">Hành động</th>
                   </tr>
                 </thead>
@@ -159,6 +178,8 @@ const AdminDashboard = () => {
                       <td className="p-2 border"><img src={p.image} alt={p.title} className="w-16 h-16 object-cover rounded" /></td>
                       <td className="p-2 border">{p.title}</td>
                       <td className="p-2 border">{p.price.toLocaleString()}₫</td>
+                      <td className="p-2 border">{p.size || "N/A"}</td>
+                      <td className="p-2 border">{p.quantity}</td>
                       <td className="p-2 border">
                         <button onClick={() => handleEdit(p)} className="text-blue-600 hover:underline mr-2">Sửa</button>
                         <button onClick={() => handleDelete(p.id)} className="text-red-500 hover:underline">Xóa</button>

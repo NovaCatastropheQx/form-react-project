@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { fetchProducts } from "../api/productApi";
 import { useNavigate } from "react-router-dom";
+import { ToastContainer, toast } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
+import { fetchProducts } from "../api/productApi";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
-import { toast, ToastContainer } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
 
 const PAGE_SIZE = 8;
 
@@ -67,7 +67,10 @@ const Home = () => {
   // Wishlist handlers
   const isWish = (id) => wishlist.includes(id);
   const toggleWish = (id) => {
-    if (!user) return toast.info("Bạn cần đăng nhập để sử dụng wishlist!");
+    if (!user) {
+      toast.info("Bạn cần đăng nhập để sử dụng wishlist!");
+      return;
+    }
     let newList = isWish(id) ? wishlist.filter((pid) => pid !== id) : [...wishlist, id];
     authDispatch({ type: "SET_WISHLIST", payload: { email: user.email, wishlist: newList } });
     toast.success(isWish(id) ? "Đã bỏ khỏi yêu thích!" : "Đã thêm vào yêu thích!");
@@ -82,6 +85,10 @@ const Home = () => {
 
   // Thêm vào giỏ hàng
   const handleAddToCart = (product) => {
+    if (!user) {
+      toast.info("Bạn cần đăng nhập để thêm vào giỏ hàng!");
+      return;
+    }
     cartDispatch({ type: "ADD_TO_CART", payload: product });
     toast.success("Đã thêm vào giỏ hàng!");
   };
